@@ -93,7 +93,7 @@ Optional: get `RENDER_SERVICE_ID` with the API (example):
 curl -H "Authorization: Bearer $RENDER_API_KEY" https://api.render.com/v1/services
 ```
 
-The deploy workflow is intentionally minimal — it only triggers Render to deploy the current commit. If you prefer, I can extend it to wait for the deploy to finish and fail the job if the deploy fails.
+The deploy workflow now triggers a Render deploy *and waits for it to complete*. The GitHub Action will fail if the Render deploy fails or if it times out (timeout configurable via the `RENDER_DEPLOY_TIMEOUT` secret — default 900s).
 
 > The workflow will skip deploy when secrets are not configured, so it is safe to keep in the repo even if you don't use Render immediately.
 
