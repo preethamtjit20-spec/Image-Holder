@@ -5,32 +5,234 @@
     <title>Image-Holder</title>
     <style>
       body{font-family:Arial, Helvetica, sans-serif; margin:2rem}
-      .preview{display:flex;flex-wrap:wrap;gap:1rem}
-      .preview img{max-width:200px;max-height:150px;object-fit:cover;border:1px solid #ddd;padding:4px}
+      .drop-area{border:2px dashed #ccc;padding:12px;border-radius:6px;display:flex;align-items:center;gap:12px;cursor:pointer}
+      .drop-area.dragover{background:#f7f7f7;border-color:#888}
+      .drop-area input[type=file]{display:none}
+      .drop-label{color:#666}
+      .preview-queue{display:flex;flex-direction:column;gap:10px;margin-top:12px}
+      .preview-item{display:flex;gap:10px;align-items:center;padding:8px;border:1px solid #eee;background:#fff;border-radius:6px;box-shadow:0 1px 0 rgba(0,0,0,0.02)}
+      .preview-item img{width:120px;height:90px;object-fit:cover;border-radius:4px}
+      .preview-meta{flex:1;overflow:hidden}
+      .preview-meta .name{font-weight:600}
+      .preview-meta .size{color:#666;font-size:0.85rem}
+      .remove-btn{background:#ff5c5c;color:white;border:none;padding:6px 8px;border-radius:4px;cursor:pointer}
+      .controls{margin-top:8px;display:flex;gap:8px}
+      .controls button{padding:8px 12px;border-radius:4px;border:1px solid #ddd;background:#f6f6f6;cursor:pointer}
+      .controls button.primary{background:#2d8cff;color:white;border-color:#1f6fe6}
+      .preview{display:flex;flex-wrap:wrap;gap:0.75rem;margin-top:18px}
+      .preview img{max-width:200px;max-height:150px;object-fit:cover;border:1px solid #ddd;padding:4px;border-radius:4px}
       .meta{color:#666;font-size:0.9rem}
+      .status{margin-left:8px;color:#666;font-size:0.9rem}
     </style>
   </head>
   <body>
     <h1>Image-Holder</h1>
     <p class="meta">Storage: <strong>{{ storage }}</strong></p>
-    <form action="/upload" method="post" enctype="multipart/form-data">
-      <input type="file" name="file" accept="image/*" required>
-      <button type="submit">Upload</button>
-    </form>
+
+    <!-- Upload queue & drag-and-drop area (client-side queue in memory) -->
+    <div id="uploader">
+      <div id="dropArea" class="drop-area" tabindex="0">
+        <div>
+          <strong>Drop images here</strong>
+          <div class="drop-label">or click to select files (multiple supported)</div>
+        </div>
+        <div style="margin-left:auto">
+          <input id="fileInput" type="file" name="file" accept="image/*" multiple>
+          <button id="browseBtn">Browse</button>
+        </div>
+      </div>
+
+      <div class="controls">
+        <button id="uploadAllBtn" class="primary" disabled>Upload all</button>
+        <button id="clearBtn" disabled>Clear queue</button>
+        <div id="queueStatus" class="status">No files queued</div>
+      </div>
+
+      <div id="queue" class="preview-queue" aria-live="polite"></div>
+    </div>
+
     <hr>
     <h2>Uploaded Images</h2>
-    <div class="preview">
+    <div id="uploaded" class="preview">
       {% if images %}
         {% for img in images %}
           {% if img.url %}
-            <div><a href="{{ img.url }}" target="_blank"><img src="{{ img.url }}" alt="{{ img.name }}"></a></div>
+            {% set fname = img.name %}
+            <div style="position:relative;">
+              <a href="{{ img.url }}" target="_blank"><img src="{{ img.url }}" alt="{{ img.name }}"></a>
+              <button class="add-existing" data-filename="{{ fname }}" style="position:absolute;right:6px;top:6px;padding:6px 8px;border-radius:4px;border:none;background:#2d8cff;color:#fff;cursor:pointer">Add</button>
+            </div>
           {% else %}
-            <div><a href="{{ url_for('uploaded_file', filename=img) }}" target="_blank"><img src="{{ url_for('uploaded_file', filename=img) }}" alt="{{ img }}"></a></div>
+            {% set fname = img %}
+            <div style="position:relative;">
+              <a href="{{ url_for('uploaded_file', filename=img) }}" target="_blank"><img src="{{ url_for('uploaded_file', filename=img) }}" alt="{{ img }}"></a>
+              <button class="add-existing" data-filename="{{ fname }}" style="position:absolute;right:6px;top:6px;padding:6px 8px;border-radius:4px;border:none;background:#2d8cff;color:#fff;cursor:pointer">Add</button>
+            </div>
           {% endif %}
         {% endfor %}
       {% else %}
         <p>No images uploaded yet.</p>
       {% endif %}
     </div>
+
+    <script>
+      (function(){
+        const dropArea = document.getElementById('dropArea');
+        const fileInput = document.getElementById('fileInput');
+        const browseBtn = document.getElementById('browseBtn');
+        const queueEl = document.getElementById('queue');
+        const uploadBtn = document.getElementById('uploadAllBtn');
+        const clearBtn = document.getElementById('clearBtn');
+        const queueStatus = document.getElementById('queueStatus');
+
+        // in-memory queue: array of {id, file, url}
+        // server-side queue — items are staged on the server via /stage
+        function humanFileSize(bytes) {
+          const thresh = 1024;
+          if (Math.abs(bytes) < thresh) return bytes + ' B';
+          const units = ['KB','MB','GB','TB','PB','EB','ZB','YB'];
+          let u = -1;
+          do {
+            bytes /= thresh;
+            ++u;
+          } while (Math.abs(bytes) >= thresh && u < units.length - 1);
+          return bytes.toFixed(1)+' '+units[u];
+        }
+
+        async function fetchQueue() {
+          const res = await fetch('/queue');
+          const data = await res.json();
+          return data.items || [];
+        }
+
+        function renderQueue(items) {
+          queueEl.innerHTML = '';
+          items.forEach(item => {
+            const div = document.createElement('div');
+            div.className = 'preview-item';
+            div.dataset.id = item.id;
+
+            const img = document.createElement('img');
+            // staged files are served from staging when previewed via a temporary endpoint
+            img.src = `/stage-preview/${item.id}?t=${item.filename}`;
+            img.alt = item.filename;
+
+            const meta = document.createElement('div');
+            meta.className = 'preview-meta';
+            meta.innerHTML = `<div class="name">${item.filename}</div><div class="size">${humanFileSize(item.size)}</div>`;
+
+            const remove = document.createElement('button');
+            remove.className = 'remove-btn';
+            remove.type = 'button';
+            remove.textContent = 'Remove';
+            remove.addEventListener('click', async () => {
+              await fetch(`/stage/${item.id}`, { method: 'DELETE' });
+              const updated = await fetchQueue();
+              renderQueue(updated);
+              updateControls(updated);
+            });
+
+            div.appendChild(img);
+            div.appendChild(meta);
+            div.appendChild(remove);
+            queueEl.appendChild(div);
+          });
+          updateControls(items);
+        }
+
+        function updateControls(items) {
+          uploadBtn.disabled = !items || items.length === 0;
+          clearBtn.disabled = !items || items.length === 0;
+          queueStatus.textContent = (!items || items.length === 0) ? 'No files queued' : (items.length + ' file(s) queued');
+        }
+
+        async function addFiles(files) {
+          for (const f of files) {
+            if (!f.type.startsWith('image/')) continue;
+            const form = new FormData();
+            form.append('file', f, f.name);
+            await fetch('/stage', { method: 'POST', body: form });
+          }
+          const items = await fetchQueue();
+          renderQueue(items);
+        }
+
+        async function clearQueue() {
+          await fetch('/queue', { method: 'DELETE' });
+          renderQueue([]);
+        }
+
+        function handleDropFiles(event) {
+          event.preventDefault();
+          const dt = event.dataTransfer;
+          if (dt && dt.files && dt.files.length) {
+            addFiles(dt.files);
+          }
+          dropArea.classList.remove('dragover');
+        }
+
+        // Drag/drop handlers
+        dropArea.addEventListener('dragenter', e => { e.preventDefault(); dropArea.classList.add('dragover'); });
+        dropArea.addEventListener('dragover', e => { e.preventDefault(); });
+        dropArea.addEventListener('dragleave', e => { e.preventDefault(); dropArea.classList.remove('dragover'); });
+        dropArea.addEventListener('drop', handleDropFiles);
+
+        // browse button & file input
+        browseBtn.addEventListener('click', () => fileInput.click());
+        fileInput.addEventListener('change', e => {
+          if (e.target.files && e.target.files.length) addFiles(e.target.files);
+          fileInput.value = null; // reset so same file can be selected again
+        });
+
+        // clear and upload actions
+        clearBtn.addEventListener('click', clearQueue);
+
+        uploadBtn.addEventListener('click', async () => {
+          uploadBtn.disabled = true;
+          uploadBtn.textContent = 'Uploading...';
+          clearBtn.disabled = true;
+          try {
+            const res = await fetch('/commit', { method: 'POST' });
+            if (!res.ok) throw new Error('Commit failed');
+            window.location.reload();
+          } catch (err) {
+            alert('Upload failed — please try again');
+            uploadBtn.disabled = false;
+            uploadBtn.textContent = 'Upload all';
+            const items = await fetchQueue();
+            renderQueue(items);
+          }
+        });
+
+        // keyboard accessibility: Enter triggers file picker
+        dropArea.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); } });
+
+        // hook up "Add existing" buttons in the gallery
+        async function attachGalleryButtons(){
+          document.querySelectorAll('.add-existing').forEach(btn => {
+            btn.addEventListener('click', async (e) => {
+              const filename = btn.dataset.filename;
+              btn.disabled = true;
+              try {
+                const res = await fetch('/stage-existing', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ filename }) });
+                if (!res.ok) throw new Error('failed');
+                const items = await fetchQueue();
+                renderQueue(items);
+              } catch (err) {
+                alert('Could not add image to queue');
+                btn.disabled = false;
+              }
+            });
+          });
+        }
+
+        // init — load server-side queue and wire gallery buttons
+        (async function initQueue(){
+          const items = await fetchQueue();
+          renderQueue(items);
+          attachGalleryButtons();
+        })();
+      })();
+    </script>
   </body>
 </html>

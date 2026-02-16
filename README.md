@@ -19,6 +19,13 @@ make run
 # then open http://localhost:5000
 ```
 
+Note: the web UI supports selecting and uploading multiple images at once (use the file chooser's multiple-select).
+
+New: client-side upload queue + drag-and-drop
+
+- You can drag & drop images or click **Browse** to add files into an in-memory queue.
+- Files show stacked previews with name/size and can be removed before uploading.
+- Click **Upload all** to send the queued files (AJAX). The page reloads after successful upload.
 3. Docker (production-like):
 
 ```bash
@@ -47,6 +54,13 @@ Option A — Render (minimal setup)
      - `PORT=8000`
      - `STORAGE_BACKEND=local` (default; no extra accounts needed)
   5. (Important) Enable **Persistent Disk** for the service (Settings → Persistent Disk) so `uploads/` survives restarts.
+
+     - Optional: this repository includes a `render.yaml` blueprint that defines
+       a `Persistent Disk` mounted to `/app/uploads`. You can import the
+       blueprint in Render (Dashboard → Blueprints → Import) or create the
+       disk via the dashboard; the blueprint is provided to make enabling the
+       disk quick and repeatable.
+
 - After that you'll have a public always‑on URL — consumers do not need to sign in.
 
 Option B — Use S3 for durable storage (optional)
@@ -66,8 +80,16 @@ Option B — Use S3 for durable storage (optional)
 - `STORAGE_BACKEND` — `local` (default) or `s3`
 - `S3_BUCKET` — required when `STORAGE_BACKEND=s3`
 - `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION` — for S3
+- `STAGING_MODE` — `disk` (default) or `memory`. When `memory`, staged files are kept in server RAM (ephemeral).
+- `STAGING_MEMORY_LIMIT` — max bytes allowed in a session staging queue when `STAGING_MODE=memory` (default: `536870912` = 512 MiB)
+- `DATABASE_URL` — optional. If set, the app will store image metadata to this database (SQLAlchemy). Example: `postgres://...` or `sqlite:///data.db`.
 - `SECRET_KEY` — change this in production
 - `PORT` — server port (default 5000 locally)
+
+Notes:
+- When `DATABASE_URL` is provided the app creates a simple `images` table (columns: `id`, `filename`, `url`, `uploaded_at`) and inserts a row for each committed upload.
+- The gallery thumbnails now include an **Add** button so you can add existing uploaded images into your session staging queue (server‑side) and then commit them as a batch.
+- For Render, add the managed Postgres service and set `DATABASE_URL` in your Web Service environment variables.
 
 ## CI / optional automated deploy
 

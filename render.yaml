@@ -1,0 +1,20 @@
+# Render blueprint: creates/updates a Web Service and an attached Persistent Disk
+# - mounts the disk to /app/uploads so the app's `UPLOAD_FOLDER` (./uploads) is persisted
+# - safe to keep in the repo; import via Render Dashboard → Blueprints → Import
+
+services:
+  - type: web
+    name: image-holder-web
+    env: docker
+    plan: free
+    branch: main
+    autoDeploy: true
+    disks:
+      - name: uploads-disk
+        sizeGb: 5
+        mountPath: /app/uploads
+    envVars:
+      - key: PORT
+        value: "8000"
+      - key: STORAGE_BACKEND
+        value: "local"
